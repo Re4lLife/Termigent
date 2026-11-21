@@ -40,6 +40,12 @@ def _parser() -> argparse.ArgumentParser:
         help="Port to listen on (default: 8000)",
     )
     parser.add_argument(
+        "--public-url",
+        default=None,
+        help="URL clients use to reach this server (required with a non-loopback "
+        "--host), e.g. http://SERVER_IP:8000 or https://term.example.com",
+    )
+    parser.add_argument(
         "--version",
         action="version",
         version=f"%(prog)s {__version__}",
@@ -52,9 +58,9 @@ def _silence_network_logs() -> None:
         logging.getLogger(name).setLevel(logging.CRITICAL)
 
 
-async def _serve(host: str, port: int) -> None:
+async def _serve(host: str, port: int, public_url: str | None) -> None:
     config = uvicorn.Config(
-        build_app(host),
+        build_app(host, port, public_url),
         host=host,
         port=port,
         log_config=None,
@@ -74,7 +80,10 @@ async def _serve(host: str, port: int) -> None:
 
 
 def main(argv: list[str] | None = None) -> None:
-    args = _parser().parse_args(argv)
+    parser = _parser()
+    args = parser.parse_args(argv)
+    if args.public_url is None and args.host not in ("127.0.0.1", "localhost", "::1"):
+        parser.error("--public-url is required when --host is not a loopback address")
 
     _silence_network_logs()
 
@@ -82,9 +91,10 @@ def main(argv: list[str] | None = None) -> None:
         f"🚀 Launching Termigent over SSE on http://{args.host}:{args.port}",
         flush=True,
     )
+    print("🔐 First connection from a client shows a pairing code here.", flush=True)
 
     try:
-        asyncio.run(_serve(args.host, args.port))
+        asyncio.run(_serve(args.host, args.port, args.public_url))
     except KeyboardInterrupt:
         pass
 
