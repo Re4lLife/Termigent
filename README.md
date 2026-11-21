@@ -28,14 +28,15 @@ pip install termigent
 ```bash
 termigent                      # http://127.0.0.1:8000
 termigent --port 3000
-termigent --host 0.0.0.0 --port 8000 --public-url http://SERVER_IP:8000
+termigent --host 0.0.0.0 --port 8000   # HTTPS is set up automatically
 ```
 
 | Flag | Default | Description |
 | --- | --- | --- |
 | `--host` | `127.0.0.1` | Interface to bind |
 | `--port` | `8000` | Port to listen on |
-| `--public-url` | `http://127.0.0.1:<port>` | URL clients use to reach the server. Required with a non-loopback `--host` |
+| `--tls` | `auto` | Beyond loopback: `auto` (free trusted Let's Encrypt certificate for the public IP, else self-signed), `acme`, `self-signed`, or `off` (plain HTTP behind your own proxy) |
+| `--public-url` | detected | URL clients use. Only needed behind a reverse proxy, with `--tls off`, or to use a domain name |
 | `--version` | | Print version |
 
 The MCP endpoint is `http://<host>:<port>/sse`.
@@ -80,17 +81,17 @@ Claude Desktop brokers remote connectors through Anthropic's cloud, so a connect
 **On a remote server** — install termigent there and bind it to all interfaces:
 
 ```bash
-termigent --host 0.0.0.0 --port 8000 --public-url http://SERVER_IP:8000
+termigent --host 0.0.0.0 --port 8000
 ```
 
-Then, on the machine running Claude Desktop, point the bridge at the server:
+It prints the endpoint, e.g. `https://SERVER_IP:8000/sse`. Then, on the machine running Claude Desktop, point the bridge at the server:
 
 ```json
 {
   "mcpServers": {
     "termigent": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "http://SERVER_IP:8000/sse", "--allow-http"]
+      "args": ["-y", "mcp-remote", "https://SERVER_IP:8000/sse"]
     }
   }
 }
@@ -109,7 +110,10 @@ Termigent runs commands with the privileges of the user that started it, so ever
 
 Requests without a valid token get `401`. Codes expire after 5 minutes and are cancelled after 5 wrong attempts. Tokens are stored hashed in `~/.termigent/auth.json` (mode `0600`; override the directory with `TERMIGENT_HOME`). To revoke all clients, delete that file.
 
-- Keep the default loopback bind for local use. For remote use, prefer HTTPS via a reverse proxy and set `--public-url https://...`; with plain `http://` the pairing code and tokens cross the network unencrypted, so also firewall the port to the client's address.
+- **Encryption:** beyond loopback Termigent serves HTTPS automatically. It generates a fresh key, obtains a free, publicly trusted [Let's Encrypt IP-address certificate](https://letsencrypt.org/2026/01/15/6day-and-ip-general-availability.html) (6-day, renewed in the background) and reloads it without restarting, so clients trust it with no setup. This needs inbound ports 80 (certificate challenge) and your Termigent port, and permission to bind port 80 (root, or `sudo sysctl net.ipv4.ip_unprivileged_port_start=80`).
+- **Fallback:** if a trusted certificate can't be obtained (NAT, closed ports), Termigent falls back to an ephemeral self-signed certificate and prints its fingerprint; clients must trust it (e.g. `NODE_EXTRA_CA_CERTS`). Alternatively keep the loopback bind and use an SSH tunnel: `ssh -N -L 8000:127.0.0.1:8000 user@server`.
+- **Headless servers:** no GUI is needed on the server. The pairing page opens on the machine running the MCP client; the server only prints the code.
+- Keep the default loopback bind for local use.
 - Termigent is not a sandbox; commands can read, modify, and delete anything the host user can.
 
 Only run it on systems you control and with clients you trust.

@@ -3,10 +3,12 @@
 import argparse
 import asyncio
 import logging
+from pathlib import Path
+from urllib.parse import urlparse
 
 import uvicorn
 
-from termigent import __version__
+from termigent import __version__, tls
 from termigent.server import build_app
 
 GREEN = "\033[32m"
@@ -42,8 +44,16 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--public-url",
         default=None,
-        help="URL clients use to reach this server (required with a non-loopback "
-        "--host), e.g. http://SERVER_IP:8000 or https://term.example.com",
+        help="URL clients use to reach this server. Only needed behind a reverse "
+        "proxy, with --tls off, or to use a domain name instead of the public IP",
+    )
+    parser.add_argument(
+        "--tls",
+        choices=["auto", "acme", "self-signed", "off"],
+        default="auto",
+        help="HTTPS when listening beyond loopback (default: auto = free trusted "
+        "Let's Encrypt certificate for the public IP/domain, else self-signed; "
+        "off = plain HTTP behind your own proxy)",
     )
     parser.add_argument(
         "--version",
@@ -58,13 +68,42 @@ def _silence_network_logs() -> None:
         logging.getLogger(name).setLevel(logging.CRITICAL)
 
 
-async def _serve(host: str, port: int, public_url: str | None) -> None:
+LOOPBACK = ("127.0.0.1", "localhost", "::1")
+
+
+async def _serve(host: str, port: int, public_url: str | None, tls_mode: str) -> None:
+    secure = None
+    if host not in LOOPBACK and tls_mode != "off":
+        name = urlparse(public_url).hostname if public_url else None
+        name = name or await asyncio.to_thread(tls.detect_public_ip)
+        if not name:
+            raise SystemExit("termigent: could not detect the public IP; pass --public-url")
+        secure = await asyncio.to_thread(tls.setup, name, tls_mode)
+        public_url = f"https://{name}:{port}"
+        print(f"🔒 TLS: {secure.kind}", flush=True)
+        if secure.kind == "self-signed":
+            print(
+                f"   Clients must trust {secure.certfile}\n"
+                f"   (SHA-256 {tls.cert_fingerprint(Path(secure.certfile))})\n"
+                f"   e.g. NODE_EXTRA_CA_CERTS={secure.certfile} npx mcp-remote {public_url}/sse",
+                flush=True,
+            )
+    elif host not in LOOPBACK and not public_url.startswith("https://"):
+        print(
+            "⚠ Plain HTTP beyond loopback: pairing codes and tokens are NOT encrypted.",
+            flush=True,
+        )
+    if secure or host in LOOPBACK or public_url:
+        print(f"🔗 MCP endpoint: {public_url or f'http://127.0.0.1:{port}'}/sse", flush=True)
+
     config = uvicorn.Config(
         build_app(host, port, public_url),
         host=host,
         port=port,
         log_config=None,
         access_log=False,
+        ssl_certfile=secure.certfile if secure else None,
+        ssl_keyfile=secure.keyfile if secure else None,
     )
     server = uvicorn.Server(config)
     task = asyncio.create_task(server.serve())
@@ -75,26 +114,34 @@ async def _serve(host: str, port: int, public_url: str | None) -> None:
             return
         await asyncio.sleep(0.05)
 
+    renewer = None
+    if secure and secure.kind == "acme" and config.ssl is not None:
+        renewer = asyncio.create_task(tls.renew_loop(secure, config.ssl))
+
     print(f"{GREEN}Ready!{RESET}", flush=True)
-    await task
+    try:
+        await task
+    finally:
+        if renewer:
+            renewer.cancel()
 
 
 def main(argv: list[str] | None = None) -> None:
     parser = _parser()
     args = parser.parse_args(argv)
-    if args.public_url is None and args.host not in ("127.0.0.1", "localhost", "::1"):
-        parser.error("--public-url is required when --host is not a loopback address")
+    if args.host not in LOOPBACK and args.tls == "off" and args.public_url is None:
+        parser.error("--tls off needs --public-url (the URL clients use)")
 
     _silence_network_logs()
 
     print(
-        f"🚀 Launching Termigent over SSE on http://{args.host}:{args.port}",
+        f"🚀 Launching Termigent over SSE on {args.host}:{args.port}",
         flush=True,
     )
     print("🔐 First connection from a client shows a pairing code here.", flush=True)
 
     try:
-        asyncio.run(_serve(args.host, args.port, args.public_url))
+        asyncio.run(_serve(args.host, args.port, args.public_url, args.tls))
     except KeyboardInterrupt:
         pass
 
