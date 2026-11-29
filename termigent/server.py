@@ -29,9 +29,9 @@ OUTPUT = "\033[38;5;252m"
 RESET = "\033[0m"
 PROMPT = f"{GREEN}agent@termigent:~$ {WHITE}"
 
-WAIT_SECONDS = float(os.environ.get("TERMIGENT_WAIT", "150"))  # per tool call
-MAX_WAIT = 180.0
-PING_SECONDS = 10.0
+WAIT_SECONDS = float(os.environ.get("TERMIGENT_WAIT", "45"))  # per tool call
+MAX_WAIT = 55.0
+PING_SECONDS = 5.0
 MAX_RETURN = 200_000  # chars returned per call
 KEEP = 4 * MAX_RETURN  # unread chars buffered per job
 JOB_TTL = 3600  # finished, unread jobs are dropped after this
@@ -165,7 +165,7 @@ async def run_command(command: str, ctx: Context) -> str:
     """Execute a shell command on the host and return its combined stdout/stderr.
 
     Runs as a background job, so there is no time limit on the command itself. If it
-    has not finished after ~150s this returns the output so far plus a job_id: call
+    has not finished after ~45s this returns the output so far plus a job_id: call
     command_output(job_id) repeatedly until it reports completion. Each call is a
     fresh shell (cd/env do not persist) with stdin closed (use non-interactive flags).
 
@@ -181,7 +181,7 @@ async def run_command(command: str, ctx: Context) -> str:
     return _format(job)
 
 
-async def command_output(job_id: str, ctx: Context, wait: float = 150) -> str:
+async def command_output(job_id: str, ctx: Context, wait: float = 45) -> str:
     """Wait for a still-running command and return its new output.
 
     Returns output produced since the last call; when the command has finished, also
@@ -189,7 +189,7 @@ async def command_output(job_id: str, ctx: Context, wait: float = 150) -> str:
 
     Args:
         job_id: The job_id returned by run_command.
-        wait: Max seconds to wait for completion before returning (default 150, max 180).
+        wait: Max seconds to wait for completion before returning (default 45, max 55).
     """
     job = _JOBS.get(job_id)
     if job is None:
@@ -219,7 +219,7 @@ _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 def build_app(host: str = "127.0.0.1", port: int = 8000, public_url: str | None = None):
-    """Return the Starlette app exposing the authenticated SSE MCP endpoint."""
+    """Return the Starlette app: authenticated Streamable HTTP (/mcp) and SSE (/sse)."""
     loopback = host in _LOOPBACK_HOSTS
     if public_url is None:
         if not loopback:
@@ -239,7 +239,7 @@ def build_app(host: str = "127.0.0.1", port: int = 8000, public_url: str | None 
         auth_server_provider=provider,
         auth=AuthSettings(
             issuer_url=public_url,
-            resource_server_url=f"{public_url}/sse",
+            resource_server_url=public_url,
             validate_token_resource=False,
             client_registration_options=ClientRegistrationOptions(enabled=True),
             revocation_options=RevocationOptions(enabled=True),
@@ -256,4 +256,11 @@ def build_app(host: str = "127.0.0.1", port: int = 8000, public_url: str | None 
 
     for fn in (run_command, command_output, kill_command):
         mcp.tool()(fn)
-    return mcp.sse_app()
+
+    # Streamable HTTP at /mcp (modern clients) plus legacy SSE at /sse, one auth.
+    app = mcp.streamable_http_app()
+    have = {getattr(r, "path", None) for r in app.routes}
+    app.router.routes.extend(
+        r for r in mcp.sse_app().routes if getattr(r, "path", None) not in have
+    )
+    return app

@@ -39,7 +39,7 @@ termigent --host 0.0.0.0 --port 8000   # HTTPS is set up automatically
 | `--public-url` | detected | URL clients use. Only needed behind a reverse proxy, with `--tls off`, or to use a domain name |
 | `--version` | | Print version |
 
-The MCP endpoint is `http://<host>:<port>/sse`.
+The MCP endpoint is `http://<host>:<port>/mcp` (Streamable HTTP). The legacy SSE endpoint `/sse` is still served.
 
 ## Preview
 
@@ -48,10 +48,10 @@ The MCP endpoint is `http://<host>:<port>/sse`.
 ## Tools
 
 - `run_command(command)` — runs the command with the shell and returns combined stdout/stderr. A non-zero exit status is appended as `[exit code: N]`.
-- `command_output(job_id, wait=150)` — commands run as background jobs, so there is no time limit. If a command is still running after ~150 s, `run_command` returns the output so far plus a `job_id`; call `command_output` until it finishes. This keeps every MCP request well under client timeouts.
+- `command_output(job_id, wait=45)` — commands run as background jobs, so there is no time limit. If a command is still running after ~45 s, `run_command` returns the output so far plus a `job_id`; call `command_output` until it finishes. This keeps every MCP request well under client timeouts.
 - `kill_command(job_id)` — stop a running command.
 
-Set `TERMIGENT_WAIT` (seconds, default `150`) to change how long one call waits.
+Set `TERMIGENT_WAIT` (seconds, default `45`; keep it under your client's tool timeout, e.g. Codex defaults to 60 s) to change how long one call waits.
 
 In the server terminal, each call is shown as a green `agent@termigent:~$` prompt, a white command, and light-gray output:
 
@@ -63,7 +63,7 @@ agent@termigent:~$ pwd
 
 ## Connect Claude Desktop
 
-Claude Desktop brokers remote connectors through Anthropic's cloud, so a connector URL cannot reach your loopback address. Bridge the SSE endpoint through `mcp-remote` in the Desktop config instead. This requires Node.js, which provides `npx`.
+Claude Desktop brokers remote connectors through Anthropic's cloud, so a connector URL cannot reach your loopback address. Bridge the endpoint through `mcp-remote` in the Desktop config instead. This requires Node.js, which provides `npx`.
 
 **On the local machine** — start `termigent`, then add this to `claude_desktop_config.json`:
 
@@ -72,7 +72,7 @@ Claude Desktop brokers remote connectors through Anthropic's cloud, so a connect
   "mcpServers": {
     "termigent": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "http://127.0.0.1:8000/sse"]
+      "args": ["-y", "mcp-remote", "http://127.0.0.1:8000/mcp"]
     }
   }
 }
@@ -84,14 +84,14 @@ Claude Desktop brokers remote connectors through Anthropic's cloud, so a connect
 termigent --host 0.0.0.0 --port 8000
 ```
 
-It prints the endpoint, e.g. `https://SERVER_IP:8000/sse`. Then, on the machine running Claude Desktop, point the bridge at the server:
+It prints the endpoint, e.g. `https://SERVER_IP:8000/mcp`. Then, on the machine running Claude Desktop, point the bridge at the server:
 
 ```json
 {
   "mcpServers": {
     "termigent": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://SERVER_IP:8000/sse"]
+      "args": ["-y", "mcp-remote", "https://SERVER_IP:8000/mcp"]
     }
   }
 }

@@ -85,7 +85,7 @@ async def _serve(host: str, port: int, public_url: str | None, tls_mode: str) ->
             print(
                 f"   Clients must trust {secure.certfile}\n"
                 f"   (SHA-256 {tls.cert_fingerprint(Path(secure.certfile))})\n"
-                f"   e.g. NODE_EXTRA_CA_CERTS={secure.certfile} npx mcp-remote {public_url}/sse",
+                f"   e.g. NODE_EXTRA_CA_CERTS={secure.certfile} npx mcp-remote {public_url}/mcp",
                 flush=True,
             )
     elif host not in LOOPBACK and not public_url.startswith("https://"):
@@ -94,7 +94,7 @@ async def _serve(host: str, port: int, public_url: str | None, tls_mode: str) ->
             flush=True,
         )
     if secure or host in LOOPBACK or public_url:
-        print(f"🔗 MCP endpoint: {public_url or f'http://127.0.0.1:{port}'}/sse", flush=True)
+        print(f"🔗 MCP endpoint: {public_url or f'http://127.0.0.1:{port}'}/mcp  (legacy SSE: /sse)", flush=True)
 
     config = uvicorn.Config(
         build_app(host, port, public_url),
@@ -135,7 +135,7 @@ def main(argv: list[str] | None = None) -> None:
     _silence_network_logs()
 
     print(
-        f"🚀 Launching Termigent over SSE on {args.host}:{args.port}",
+        f"🚀 Launching Termigent on {args.host}:{args.port}",
         flush=True,
     )
     print("🔐 First connection from a client shows a pairing code here.", flush=True)
