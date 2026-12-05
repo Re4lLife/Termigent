@@ -12,6 +12,7 @@ import codecs
 import os
 import secrets
 import signal
+import subprocess
 import sys
 import time
 from urllib.parse import urlparse
@@ -40,6 +41,25 @@ _POSIX = os.name == "posix"
 _JOBS: dict = {}
 
 
+def _output_encoding() -> str:
+    """Encoding of command output. Windows consoles use an OEM code page, not UTF-8."""
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            return f"cp{ctypes.windll.kernel32.GetConsoleOutputCP() or ctypes.windll.kernel32.GetOEMCP()}"
+        except Exception:
+            pass
+    return "utf-8"
+
+
+def _decoder():
+    try:
+        return codecs.getincrementaldecoder(_output_encoding())(errors="replace")
+    except LookupError:
+        return codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+
 def _echo(text: str) -> None:
     sys.stdout.write(f"{OUTPUT}{text}{RESET}")
     sys.stdout.flush()
@@ -57,7 +77,7 @@ class Job:
         self.started = time.monotonic()
         self.finished_at = 0.0
         self._finished = asyncio.Event()
-        self._dec = codecs.getincrementaldecoder("utf-8")(errors="replace")
+        self._dec = _decoder()
         self._last = "\n"
 
     async def start(self) -> None:
@@ -127,11 +147,15 @@ class Job:
         try:
             if _POSIX:
                 os.killpg(self.proc.pid, sig)
-            elif sig == signal.SIGTERM:
-                self.proc.terminate()
             else:
-                self.proc.kill()
-        except (ProcessLookupError, PermissionError):
+                # Windows has no process groups: taskkill /T ends the whole tree
+                # (the shell and everything it started), /F forces it.
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(self.proc.pid)],
+                    capture_output=True,
+                    timeout=15,
+                )
+        except (ProcessLookupError, PermissionError, subprocess.SubprocessError, OSError):
             pass
 
 

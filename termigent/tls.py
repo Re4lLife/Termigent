@@ -15,11 +15,13 @@ Minimal RFC 8555 (ACME) client built on ``cryptography`` and the stdlib.
 import asyncio
 import base64
 import datetime as dt
+import errno
 import hashlib
 import ipaddress
 import json
 import os
 import ssl
+import sys
 import threading
 import time
 import urllib.error
@@ -95,6 +97,31 @@ def detect_public_ip() -> str | None:
         except Exception:
             continue
     return None
+
+
+def bind_hint(port: int, err: OSError, platform: str | None = None) -> str:
+    """OS-specific advice for a failed bind of the ACME challenge port."""
+    platform = platform or sys.platform
+    denied = err.errno in (errno.EACCES, errno.EPERM)
+    if platform.startswith("win"):
+        return (
+            f"Another program is using port {port} or has reserved it. "
+            f"Find it with: netstat -ano -p tcp | findstr LISTENING "
+            f"(look for :{port}; the last number is the process ID)"
+        )
+    if platform == "darwin":
+        if denied:
+            return "Permission denied: try running as root."
+        return (
+            f"Another program is using port {port}. "
+            f"Find it with: sudo lsof -nP -iTCP:{port} -sTCP:LISTEN"
+        )
+    if denied:
+        return (
+            "Run as root, or allow unprivileged ports from 80: "
+            "sudo sysctl -w net.ipv4.ip_unprivileged_port_start=80"
+        )
+    return f"Another program is using port {port}. Find it with: sudo ss -ltnp 'sport = :{port}'"
 
 
 # ---- certificate helpers ---------------------------------------------------
@@ -284,8 +311,8 @@ class AcmeClient:
             httpd = HTTPServer(("0.0.0.0", http_port), handler)
         except OSError as e:
             raise AcmeError(
-                f"cannot listen on port {http_port} for the Let's Encrypt challenge ({e.strerror}). "
-                "Run as root, free the port, or: sudo sysctl net.ipv4.ip_unprivileged_port_start=80"
+                f"cannot listen on port {http_port} for the Let's Encrypt challenge "
+                f"({e.strerror}). {bind_hint(http_port, e)}"
             ) from e
         threading.Thread(target=httpd.serve_forever, daemon=True).start()
         try:

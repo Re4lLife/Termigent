@@ -3,6 +3,7 @@
 import argparse
 import asyncio
 import logging
+import sys
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -131,6 +132,12 @@ def main(argv: list[str] | None = None) -> None:
     args = parser.parse_args(argv)
     if args.host not in LOOPBACK and args.tls == "off" and args.public_url is None:
         parser.error("--tls off needs --public-url (the URL clients use)")
+
+    for stream in (sys.stdout, sys.stderr):
+        try:  # never crash on output the terminal's encoding cannot represent
+            stream.reconfigure(errors="replace")
+        except Exception:
+            pass
 
     _silence_network_logs()
 
